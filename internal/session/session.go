@@ -74,6 +74,11 @@ type Session struct {
 	StartNM float64
 
 	arrivalAlerted bool
+	// sawOutside records that the countdown has been seen outside the
+	// arriving-soon window. The alert only fires on crossing into it, so
+	// starting to track a flight that is already minutes out (or reopening
+	// one) does not raise an alert about something the user is looking at.
+	sawOutside bool
 }
 
 // New starts a session for a flight number as typed on a ticket.
@@ -160,7 +165,11 @@ func (s *Session) Tick(now time.Time) []notify.Event {
 		return nil
 	}
 	left := s.Estimate.Countdown(now)
-	if left <= 0 || left > s.Config.ArrivingAlertAt {
+	if left > s.Config.ArrivingAlertAt {
+		s.sawOutside = true
+		return nil
+	}
+	if left <= 0 || !s.sawOutside {
 		return nil
 	}
 	s.arrivalAlerted = true

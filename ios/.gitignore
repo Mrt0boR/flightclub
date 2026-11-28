@@ -1,0 +1,6 @@
+# Built by scripts/build-core.sh
+build/
+# Xcode per-user state
+xcuserdata/
+*.xcuserstate
+DerivedData/

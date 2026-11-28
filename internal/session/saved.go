@@ -22,6 +22,7 @@ type saved struct {
 	FromCache      bool              `json:"from_cache,omitempty"`
 	StartNM        float64           `json:"start_nm,omitempty"`
 	ArrivalAlerted bool              `json:"arrival_alerted,omitempty"`
+	SawOutside     bool              `json:"saw_outside,omitempty"`
 	Track          *tracker.State    `json:"track"`
 }
 
@@ -33,7 +34,7 @@ func (s *Session) MarshalJSON() ([]byte, error) {
 		Version: savedVersion, Typed: s.Typed,
 		Origin: s.Origin.IATA, Dest: s.Dest.IATA,
 		FromCache: s.FromCache, StartNM: s.StartNM,
-		ArrivalAlerted: s.arrivalAlerted, Track: s.Track,
+		ArrivalAlerted: s.arrivalAlerted, SawOutside: s.sawOutside, Track: s.Track,
 	}
 	if s.Obs != nil {
 		var e history.Entry
@@ -73,7 +74,7 @@ func Restore(data []byte, cfg Config) (*Session, error) {
 		e := history.Entry{Position: v.Position}
 		s.Obs, s.Fetched = e.Observation(), v.Position.Fetched
 	}
-	s.FromCache, s.StartNM, s.arrivalAlerted = v.FromCache, v.StartNM, v.ArrivalAlerted
+	s.FromCache, s.StartNM, s.arrivalAlerted, s.sawOutside = v.FromCache, v.StartNM, v.ArrivalAlerted, v.SawOutside
 	s.recompute()
 	return s, nil
 }

@@ -239,12 +239,16 @@ func (f *Flight) SetProgressiveRefresh(on bool) {
 	f.s.Config.Progressive = on
 }
 
-// Save serialises the flight for Core.Restore.
-func (f *Flight) Save() (string, error) {
+// Save serialises the flight for Core.Restore. It returns "" only if the
+// session cannot be encoded, which would be a bug.
+func (f *Flight) Save() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	buf, err := f.s.MarshalJSON()
-	return string(buf), err
+	if err != nil {
+		return ""
+	}
+	return string(buf)
 }
 
 // Status is everything a screen needs to draw the flight, as plain values.

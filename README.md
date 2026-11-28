@@ -31,7 +31,8 @@ free and open. No account is required to start.
 ## Requirements
 
 - Windows 10 or 11 for desktop notifications; everything else is cross-platform.
-- [Go](https://go.dev/dl/) 1.24 or newer, to build it.
+- [Go](https://go.dev/dl/) 1.26 or newer, to build it.
+- For the iOS app: a Mac with Xcode. See [iOS app](#ios-app).
 
 ## Install
 
@@ -166,7 +167,7 @@ flighttrack watch -flights QF2,CX251,SQ322 -notify console,desktop
 
 | Flag | Default | Does |
 | --- | --- | --- |
-| `-flights` | required | Comma-separated flight numbers |
+| `-flights` | required | Comma-separated flight numbers; add `:DEST` (e.g. `BA117:LHR`) to get a "probably landed" alert when contact is lost on approach |
 | `-interval` | `90s` | How often to poll OpenSky |
 | `-notify` | `console` | Comma-separated: `console`, `desktop`, `webhook`, `discord` |
 | `-webhook-url` | — | HTTPS endpoint to POST events to |
@@ -271,6 +272,98 @@ guessing that it landed.
 aircraft has come since you started watching, and it says so on the bar
 instead of dressing it up as route progress.
 
+## iOS app
+
+`ios/` is a native SwiftUI app for iPhone. It is not a rewrite: it runs the
+same Go code as the terminal app, compiled into the app with
+[gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile). Swift does
+the screens and the iOS plumbing; every flight rule lives in Go, once.
+
+### Run it
+
+1. Open `ios/FlightClub.xcodeproj` in Xcode.
+2. Pick the **FlightClub** scheme (not GoCore) and a simulator or a
+   plugged-in iPhone.
+3. Press ⌘R.
+
+The first build installs gomobile and builds `ios/build/Flightcore.xcframework`
+from the Go code, which takes a few minutes; later builds skip that unless a
+Go file changed. Go itself must be installed (`brew install go`). If the Go
+step fails, its output is in `ios/build/go.log`.
+
+On a real iPhone, set a team under the FlightClub target's **Signing &
+Capabilities**. A free Apple ID works (a "Personal Team"), but the install
+expires after seven days; run it from Xcode again to reinstall. The first time,
+the phone may ask you to turn on Developer Mode and to trust your Apple ID
+under **Settings → General → VPN & Device Management**.
+
+### What it does
+
+| Tab | Shows |
+| --- | --- |
+| History | Your last five searches, each with Track to follow it again |
+| Flights | Flights being followed: countdown, progress, and a detail screen |
+| Settings | Notification status, Discord webhook, OpenSky credentials |
+
+Landing alerts come in layers, because iOS does not let an app poll in the
+background on its own schedule:
+
+| Layer | When it fires | Reliable? |
+| --- | --- | --- |
+| Event notification | A refresh sees takeoff, landing, probable landing, lost contact, or arriving soon | Yes while the app is open; otherwise only when background refresh runs |
+| ETA reminder | Ten minutes after the estimated arrival, rescheduled on every refresh | Always delivered, but an estimate |
+| Background refresh | When iOS chooses, at most every 15 minutes | Best effort; not in the Simulator |
+| Discord | Every notified event, if a webhook is set | As reliable as Discord's push |
+
+For a dependable real-time landing alert with the app closed, run
+`flighttrack watch -flights BA117:LHR -notify discord` on an always-on machine.
+
+## How it fits together
+
+```
+ SwiftUI app (ios/)                 terminal app (internal/ui)
+ screens, notifications,            Bubble Tea screens
+ Keychain, background refresh              │
+        │ Swift calls                      │
+ mobile/flightcore (Go)                    │
+ adapter only, no logic                    │
+        │                                  │
+ internal/session, internal/tracker  ◄── watch mode also uses tracker
+        │                                  │
+ internal/opensky, eta, airports, history, notify, config
+ the core, shared by every front end
+```
+
+`gomobile bind` compiles `mobile/flightcore` and everything below it into a
+native iOS framework with generated Objective-C headers. Swift imports it like
+any Apple framework (`import Flightcore`); Go functions become Swift methods,
+a Go `error` becomes a Swift `throws`, and Go structs become classes whose
+fields are properties. The Go code runs inside the app process on the phone:
+there is no server.
+
+| Swift (iOS only) | Go (shared) |
+| --- | --- |
+| Screens, navigation | OpenSky fetching and parsing |
+| Delivering notifications | Flight number parsing (BA117 to BAW117) |
+| Scheduling the ETA reminder | Airport table and search |
+| Keychain storage | Great-circle ETA and route progress |
+| Background refresh timing | Takeoff, landing and probable-landing detection |
+| The one-second clock | Alert rules, refresh interval, history, Discord |
+
+`mobile/flightcore` exists because gomobile can only carry simple types across
+to Swift (strings, numbers, booleans, and pointers to structs): no maps, no
+`time.Time`, no slices of structs. It turns the core's types into flat ones
+(Unix seconds for times, `Len`/`Get` wrappers for lists) and holds no logic of
+its own.
+
+The core must never depend on a front end. `internal/layering` holds a test
+that fails if a core package imports Bubble Tea, the terminal UI or the iOS
+binding.
+
+The terminal app still has its own older copy of the takeoff, landing and
+arriving-soon rules in `internal/ui/update.go`. Moving it onto
+`internal/session` would remove that duplication.
+
 ## Building
 
 ```powershell
@@ -309,8 +402,11 @@ wrong ETAs.
 ```
 cmd/flighttrack/           the command line: dispatch, flags, help
 cmd/genairports/           airport table generator
-internal/ui/               the dashboard (model, update, screens, panels)
+internal/ui/               the terminal dashboard (model, update, screens, panels)
 internal/watch/            background watch mode
+internal/session/          one tracked flight: ETA, progress, alerts, refresh policy
+internal/tracker/          takeoff and landing state machine
+internal/layering/         test that keeps the core free of any front end
 internal/opensky/          API client, flight-number matching
 internal/eta/              great-circle maths, arrival estimates
 internal/airports/         embedded airport table
@@ -319,6 +415,9 @@ internal/config/           saved Discord webhook and colour theme
 internal/notify/           desktop, webhook and Discord notifications
 internal/textfmt/          shared text helpers
 internal/version/          build stamp and the GitHub release check
+mobile/flightcore/         the Go API the iOS app sees (gomobile binding)
+ios/FlightClub/            the SwiftUI app (App, Core, Notifications, Views)
+ios/scripts/build-core.sh  builds the Go core into Flightcore.xcframework
 ```
 
 Inside `internal/ui`, each screen keeps its key handling and its rendering in

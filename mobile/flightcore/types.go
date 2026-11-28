@@ -36,9 +36,9 @@ type Status struct {
 	OriginCode, OriginLabel string
 	DestCode, DestLabel     string
 
-	ETAValid     bool
-	ETAQuality   string // fair | rough | unavailable
-	ETAReason    string
+	EtaValid     bool
+	EtaQuality   string // fair | rough | unavailable
+	EtaReason    string
 	ArrivalUnix  int64
 	CountdownSec int64 // negative once overdue
 	Countdown    string
@@ -78,7 +78,7 @@ func newStatus(s *session.Session, now time.Time) *Status {
 	}
 
 	e := s.Estimate
-	st.ETAValid, st.ETAQuality, st.ETAReason = e.Valid, e.Quality.String(), e.Reason
+	st.EtaValid, st.EtaQuality, st.EtaReason = e.Valid, e.Quality.String(), e.Reason
 	st.DistanceNM, st.BearingDeg = e.DistanceNM, e.BearingDeg
 	if e.DistanceNM > 0 {
 		st.Compass = eta.Compass(e.BearingDeg)
@@ -136,12 +136,12 @@ func newEventList(evs []notify.Event) *EventList {
 
 // Airport is one entry from the embedded airport table.
 type Airport struct {
-	IATA, ICAO, Name, City, Country, Label string
+	Code, Icao, Name, City, Country, Label string
 	Lat, Lon                               float64
 }
 
 func newAirport(a airports.Airport) *Airport {
-	return &Airport{IATA: a.IATA, ICAO: a.ICAO, Name: a.Name, City: a.City,
+	return &Airport{Code: a.IATA, Icao: a.ICAO, Name: a.Name, City: a.City,
 		Country: a.Country, Label: a.Label(), Lat: a.Lat, Lon: a.Lon}
 }
 
