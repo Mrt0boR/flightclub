@@ -15,11 +15,13 @@ import (
 	"syscall"
 	"time"
 
+	"flighttrack/internal/airports"
 	"flighttrack/internal/notify"
 	"flighttrack/internal/opensky"
+	"flighttrack/internal/tracker"
 )
 
-// runWatch returns a process exit code rather than calling os.Exit, so main
+// Run returns a process exit code rather than calling os.Exit, so main
 // stays in charge of shutdown.
 func Run(args []string) int {
 	log.SetFlags(log.Ltime)
@@ -32,7 +34,7 @@ func Run(args []string) int {
 		flags.PrintDefaults()
 	}
 	var (
-		flightList   = flags.String("flights", "", "comma-separated flight numbers, e.g. KL1234,BA117 (required)")
+		flightList   = flags.String("flights", "", "comma-separated flight numbers, e.g. KL1234,BA117:LHR (required); :DEST enables probable-landing alerts")
 		pollEvery    = flags.Duration("interval", 90*time.Second, "how often to poll OpenSky")
 		notifierList = flags.String("notify", "console", "comma-separated: console, desktop, webhook, discord")
 		webhookURL   = flags.String("webhook-url", os.Getenv("FLIGHTTRACK_WEBHOOK"), "https URL to POST events to")
@@ -72,25 +74,33 @@ func Run(args []string) int {
 				*pollEvery, (100 * *pollEvery).Round(time.Minute))
 		}
 	}
-	if *confirmPolls < 1 {
-		*confirmPolls = 1
-	}
+	cfg := tracker.DefaultConfig()
+	cfg.Confirm = max(*confirmPolls, 1)
+	cfg.LostAfter = *lostAfter
 
 	w := &watcher{
 		client:    client,
 		targets:   targets,
-		states:    map[string]*flightState{},
+		states:    map[string]*tracker.State{},
 		notifiers: notifiers,
-		confirm:   *confirmPolls,
-		lostAfter: *lostAfter,
+		cfg:       cfg,
 		stateFile: *stateFile,
+	}
+	names := make([]string, 0, len(targets))
+	for _, t := range targets {
+		var lat, lon float64
+		if a, ok := airports.Lookup(t.dest); ok {
+			lat, lon = a.Lat, a.Lon
+		}
+		w.states[t.id.String()] = tracker.New(t.id.String(), t.dest, lat, lon)
+		name := t.id.String()
+		if t.dest != "" {
+			name += " -> " + t.dest
+		}
+		names = append(names, name)
 	}
 	w.load()
 
-	names := make([]string, 0, len(targets))
-	for _, id := range targets {
-		names = append(names, id.String())
-	}
 	log.Printf("watching %s every %s via %s",
 		strings.Join(names, ", "), *pollEvery, strings.Join(notifiers.Names(), "+"))
 
@@ -127,38 +137,47 @@ func (w *watcher) runOnce(ctx context.Context) {
 		}
 		return
 	}
-	for _, id := range w.targets {
-		state := w.states[id.String()]
+	for _, t := range w.targets {
+		state := w.states[t.id.String()]
 		if state == nil || state.LastSeen.IsZero() {
-			log.Printf("%s: not currently visible", id)
+			log.Printf("%s: not currently visible", t.id)
 			continue
 		}
-		log.Printf("%s: %s (callsign %s, last seen %s)", id, state.Phase, state.Callsign,
+		log.Printf("%s: %s (callsign %s, last seen %s)", t.id, state.Phase, state.Callsign,
 			state.LastSeen.Local().Format("15:04:05"))
 	}
 }
 
-// parseTargets turns the -flights list into normalized, de-duplicated ids.
-func parseTargets(flightList string) ([]opensky.FlightID, error) {
-	var targets []opensky.FlightID
+// parseTargets turns the -flights list into normalized, de-duplicated
+// targets. Each entry is a flight number with an optional ":DEST" airport.
+func parseTargets(flightList string) ([]target, error) {
+	var targets []target
 	seen := map[string]bool{}
 	for _, entered := range strings.Split(flightList, ",") {
-		if strings.TrimSpace(entered) == "" {
+		entered = strings.TrimSpace(entered)
+		if entered == "" {
 			continue
 		}
-		id, err := opensky.ParseFlight(entered)
+		flight, dest, _ := strings.Cut(entered, ":")
+		id, err := opensky.ParseFlight(flight)
 		if err != nil {
 			return nil, err
 		}
+		dest = strings.ToUpper(strings.TrimSpace(dest))
+		if dest != "" {
+			if _, ok := airports.Lookup(dest); !ok {
+				return nil, fmt.Errorf("unknown airport code %q for %s", dest, flight)
+			}
+		}
 		if !seen[id.String()] {
 			seen[id.String()] = true
-			targets = append(targets, id)
+			targets = append(targets, target{id: id, dest: dest})
 		}
 	}
 	if len(targets) == 0 {
 		return nil, fmt.Errorf("no valid flight numbers given")
 	}
-	sort.Slice(targets, func(i, j int) bool { return targets[i].String() < targets[j].String() })
+	sort.Slice(targets, func(i, j int) bool { return targets[i].id.String() < targets[j].id.String() })
 	return targets, nil
 }
 
