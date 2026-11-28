@@ -22,7 +22,7 @@ type Observation struct {
 	VertRate float64 // m/s, positive is climbing
 	Country  string  // registration country
 	HasPos   bool
-	Seen     time.Time // when OpenSky produced this snapshot
+	Seen     time.Time // when the aircraft was last heard from (last_contact)
 }
 
 // SpeedKts returns ground speed in knots.
